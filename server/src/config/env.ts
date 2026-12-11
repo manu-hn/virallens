@@ -34,7 +34,9 @@ const envSchema = z.object({
     SUPABASE_URL: z.string().min(1, "SUPABASE_URL is required"),
     SUPABASE_PUBLISHABLE_KEY: z.string().min(1, "SUPABASE_PUBLISHABLE_KEY is required"),
     SUPABASE_SECRET_KEY: z.string().min(1, "SUPABASE_SECRET_KEY is required"),
-
+    VOYAGE_API_KEY: z.string().min(1, "VOYAGE_API_KEY is required"),
+    VOYAGE_EMBEDDING_MODEL: z.string().default("voyage-4"),
+    VOYAGE_EMBEDDING_DIMENSIONS: z.coerce.number().positive().default(1024),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -66,5 +68,8 @@ export const {
     MAIL_FROM,
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY,
-    SUPABASE_SECRET_KEY
+    SUPABASE_SECRET_KEY,
+    VOYAGE_API_KEY,
+    VOYAGE_EMBEDDING_MODEL,
+    VOYAGE_EMBEDDING_DIMENSIONS,
 } = env;

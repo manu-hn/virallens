@@ -7,6 +7,11 @@ import { pool } from "../config/database.js";
 import { chunkDocumentPages } from "../utils/chunking.js";
 import { persistDocumentChunks } from "../services/document-chunk.service.js";
 
+import { generateEmbeddings } from "../services/embedding.service.js";
+import {
+    generateAndStoreDocumentEmbeddings,
+} from "../services/document-embedding.service.js";
+
 const documentRouter = Router();
 
 documentRouter.post(
@@ -49,6 +54,21 @@ documentRouter.post(
             );
             const chunks = chunkDocumentPages(documentId, pages);
 
+            // Start Chunks
+
+            const embeddings = await generateEmbeddings(
+    chunks?.map((chunk) => chunk.content)
+);
+
+console.log("Generated embeddings:", embeddings.length);
+console.log(
+    "First embedding dimensions:",
+    embeddings[0]?.embedding.length
+);
+console.log("Voyage embedding indexes:", embeddings.map((item) => item.index));
+
+// End Chunks
+
             const totalChunks = await persistDocumentChunks(
     documentId,
     userId,
@@ -76,4 +96,51 @@ if (totalChunks === null) {
         }
     }
 );
+
+
+
+documentRouter.post(
+    "/:documentId/generate-embeddings",
+    authenticate,
+    async (req, res, next) => {
+        try {
+            const { documentId } = req.params;
+            const userId = req.user?.userId;
+
+            if (!userId) {
+                return res.status(401).json({
+                    success: false,
+                    message: "Authentication required",
+                });
+            }
+
+            const totalEmbeddings =
+                await generateAndStoreDocumentEmbeddings(
+                    documentId,
+                    userId
+                );
+
+            if (totalEmbeddings === null) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Document or chunks not found",
+                });
+            }
+
+            return res.status(200).json({
+                success: true,
+                message: "Document embeddings generated and stored successfully",
+                documentId,
+                totalEmbeddings,
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+
+
+
+
 export default documentRouter;
