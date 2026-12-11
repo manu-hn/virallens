@@ -1,12 +1,40 @@
-import express from "express";
-import type { Request, Response} from "express"; 
+import type { Server } from "node:http";
+import { app } from "./app.js";
+import {
+    closeDatabasePool,
+    verifyDatabaseConnection,
+} from "./config/database.js";
+import { NODE_ENV, PORT } from "./config/env.js";
 
-const app = express();
+async function startServer(): Promise<void> {
+    await verifyDatabaseConnection();
+    console.log("Database connected successfully!");
 
-app.get("/",(req : Request, res: Response ) => {
-    res.send("Hello World!");
-});
+    const server: Server = app.listen(PORT, () => {
+        console.log(
+            `ViralLens server running in ${NODE_ENV} mode on port ${PORT}`
+        );
+    });
 
-app.listen(3000, () => {
-    console.log("Server started on port 3000");
+    const shutdown = async (signal: string): Promise<void> => {
+        console.log(`Received ${signal}. Shutting down gracefully...`);
+        server.close(async () => {
+            await closeDatabasePool();
+            process.exit(0);
+        });
+        server.closeAllConnections();
+    };
+
+    process.on("SIGINT", () => {
+        void shutdown("SIGINT");
+    });
+
+    process.on("SIGTERM", () => {
+        void shutdown("SIGTERM");
+    });
+}
+
+startServer().catch((error) => {
+    console.error("Failed to start server:", error);
+    process.exit(1);
 });
