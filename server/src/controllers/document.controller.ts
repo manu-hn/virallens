@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { isPdfValidator } from "../validators/document.validator.js";
 import { supabase } from "../config/supabase.js";
 import { AppError } from "../utils/AppError.js";
+import { createDocument } from "../model/document.model.js";
 
 export async function uploadFilesWithMulter(
     req: Request,
@@ -46,6 +47,15 @@ export async function uploadFilesWithMulter(
                 contentType: "application/pdf",
                 upsert: false,
             });
+const document = await createDocument({
+    id: documentId,
+    userId,
+    filename: file.originalname,
+    storagePath: `${data?.path}`,
+    mimeType: "application/pdf",
+    fileSize: file.size,
+});
+            
 
         if (error) {
             throw new AppError("Failed to upload document", 500, {
