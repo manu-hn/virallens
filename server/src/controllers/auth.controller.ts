@@ -86,3 +86,16 @@ export async function resetPasswordHandler(
         message: "Password has been reset successfully.",
     });
 }
+
+export async function logoutUser(
+    req: Request,
+    res: Response<ApiMessageResponse>
+){
+
+    clearAuthCookie(res);
+
+    res.status(200).json({
+        success: true,
+        message: " logged out successfully",
+    });
+}

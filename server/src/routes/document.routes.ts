@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { upload } from "../middlewares/upload.middleware.js";
-import { uploadFilesWithMulter } from "../controllers/document.controller.js";
+import { uploadFilesWithMulter, getUserDocuments } from "../controllers/document.controller.js";
 import { extractDocumentText } from "../services/document-processing.service.js";
 import { pool } from "../config/database.js";
 import { chunkDocumentPages } from "../utils/chunking.js";
@@ -10,6 +10,7 @@ import {
     generateAndStoreDocumentEmbeddings,
 } from "../services/document-embedding.service.js";
 import { searchSimilarChunks } from "../services/semantic-search.service.js";
+import { updateDocumentStatus } from "../model/document.model.js";
 
 const documentRouter = Router();
 
@@ -24,17 +25,17 @@ documentRouter.post(
     "/:documentId/extract",
     authenticate,
     async (req, res, next) => {
+        const { documentId } = req.params;
+        const userId = req.user?.userId;
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required",
+            });
+        }
+
         try {
-            const { documentId } = req.params;
-            const userId = req.user?.userId;
-
-            if (!userId) {
-                return res.status(401).json({
-                    message: "Authentication required",
-                });
-            }
-
-            // Fetch document using both document ID and authenticated user ID
             const result = await pool.query(
                 `SELECT storage_path
                  FROM documents
@@ -44,42 +45,71 @@ documentRouter.post(
 
             if (result.rows.length === 0) {
                 return res.status(404).json({
+                    success: false,
                     message: "Document not found",
                 });
             }
 
+            await updateDocumentStatus(
+                documentId,
+                userId,
+                "processing"
+            );
+
             const pages = await extractDocumentText(
                 result.rows[0].storage_path
             );
-            const chunks = chunkDocumentPages(documentId, pages);
+
+            if (pages.length === 0) {
+                throw new Error(
+                    "No extractable text found in the PDF"
+                );
+            }
+
+            const chunks = chunkDocumentPages(
+                documentId,
+                pages
+            );
+
+            if (chunks.length === 0) {
+                throw new Error(
+                    "No document chunks could be generated"
+                );
+            }
 
             const totalChunks = await persistDocumentChunks(
-    documentId,
-    userId,
-    chunks
-);
+                documentId,
+                userId,
+                chunks
+            );
 
-if (totalChunks === null) {
-    return res.status(404).json({
-        success: false,
-        message: "Document not found",
-    });
-}
+            if (totalChunks === null) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Document not found",
+                });
+            }
 
-         
+            return res.status(200).json({
+                success: true,
+                message: "PDF extracted, chunked and saved successfully",
+                documentId,
+                totalPages: pages.length,
+                totalChunks,
+                status: "processing",
+            });
 
-          return res.status(200).json({
-    success: true,
-    message: "PDF extracted, chunked and saved successfully",
-    documentId,
-    totalPages: pages.length,
-    totalChunks,
-});
         } catch (error) {
+            await updateDocumentStatus(
+                documentId,
+                userId,
+                "failed"
+            ).catch(() => undefined);
+
             next(error);
         }
     }
-);
+);;
 
 
 
@@ -87,14 +117,27 @@ documentRouter.post(
     "/:documentId/generate-embeddings",
     authenticate,
     async (req, res, next) => {
-        try {
-            const { documentId } = req.params;
-            const userId = req.user?.userId;
+        const { documentId } = req.params;
+        const userId = req.user?.userId;
 
-            if (!userId) {
-                return res.status(401).json({
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required",
+            });
+        }
+
+        try {
+            const statusUpdated = await updateDocumentStatus(
+                documentId,
+                userId,
+                "processing"
+            );
+
+            if (!statusUpdated) {
+                return res.status(404).json({
                     success: false,
-                    message: "Authentication required",
+                    message: "Document not found",
                 });
             }
 
@@ -105,19 +148,39 @@ documentRouter.post(
                 );
 
             if (totalEmbeddings === null) {
+                await updateDocumentStatus(
+                    documentId,
+                    userId,
+                    "failed"
+                );
+
                 return res.status(404).json({
                     success: false,
-                    message: "Document or chunks not found",
+                    message: "Document chunks not found",
                 });
             }
+
+            await updateDocumentStatus(
+                documentId,
+                userId,
+                "completed"
+            );
 
             return res.status(200).json({
                 success: true,
                 message: "Document embeddings generated and stored successfully",
                 documentId,
                 totalEmbeddings,
+                status: "completed",
             });
+
         } catch (error) {
+            await updateDocumentStatus(
+                documentId,
+                userId,
+                "failed"
+            ).catch(() => undefined);
+
             next(error);
         }
     }
@@ -191,7 +254,11 @@ documentRouter.post(
 );
 
 
-
+documentRouter.get(
+    "/",
+    authenticate,
+    getUserDocuments
+);
 
 
 export default documentRouter;

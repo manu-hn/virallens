@@ -38,7 +38,10 @@ export async function createChatResponse(
         const chunks = await searchSimilarChunks(
             question.trim(),
             userId,
-            5
+            {
+    limit: 5,
+     minSimilarity: 0.40,
+}
         );
 
         // Step 2: Generate a document-grounded answer.

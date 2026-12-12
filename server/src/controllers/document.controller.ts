@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { isPdfValidator } from "../validators/document.validator.js";
 import { supabase } from "../config/supabase.js";
 import { AppError } from "../utils/AppError.js";
-import { createDocument } from "../model/document.model.js";
+import { createDocument, getDocumentsByUserId } from "../model/document.model.js";
 
 export async function uploadFilesWithMulter(
     req: Request,
@@ -81,5 +81,32 @@ const document = await createDocument({
                 // Log cleanup failure without exposing filesystem paths.
             });
         }
+    }
+}
+
+export async function getUserDocuments(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const userId = req.user?.userId;
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required",
+            });
+        }
+
+        const documents = await getDocumentsByUserId(userId);
+
+        return res.status(200).json({
+            success: true,
+            totalDocuments: documents.length,
+            documents,
+        });
+    } catch (error) {
+        next(error);
     }
 }

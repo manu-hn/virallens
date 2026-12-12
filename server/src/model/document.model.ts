@@ -10,6 +10,30 @@ type CreateDocumentInput = {
     fileSize: number;
 };
 
+export type DocumentStatus =
+    | "uploaded"
+    | "processing"
+    | "completed"
+    | "failed";
+
+export const updateDocumentStatus = async (
+    documentId: string,
+    userId: string,
+    status: DocumentStatus
+): Promise<boolean> => {
+    const result = await pool.query(
+        `UPDATE documents
+         SET status = $1,
+             updated_at = NOW()
+         WHERE id = $2 AND user_id = $3
+         RETURNING id`,
+        [status, documentId, userId]
+    );
+
+    return result.rowCount === 1;
+};
+
+
 export const createDocument = async (
     data: CreateDocumentInput
 ) => {
@@ -30,4 +54,23 @@ export const createDocument = async (
     );
 
     return result.rows[0];
+};
+
+export const getDocumentsByUserId = async (userId: string) => {
+    const result = await pool.query(
+        `SELECT
+            id,
+            filename,
+            mime_type AS "mimeType",
+            file_size AS "fileSize",
+            status,
+            created_at AS "createdAt",
+            updated_at AS "updatedAt"
+         FROM documents
+         WHERE user_id = $1
+         ORDER BY created_at DESC`,
+        [userId]
+    );
+
+    return result.rows;
 };

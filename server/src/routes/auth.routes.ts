@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
     forgotPasswordHandler,
     loginHandler,
+    logoutUser,
     meHandler,
     resetPasswordHandler,
     signupHandler,
@@ -43,4 +44,8 @@ authRouter.get("/me", authenticate, meHandler);
 //     resetPasswordHandler
 // );
 
+authRouter.post(
+    "/logout",authenticate,
+    logoutUser
+);
 export { authRouter };
