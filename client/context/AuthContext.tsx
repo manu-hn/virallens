@@ -26,7 +26,7 @@ interface AuthContextValue {
   hasLoggedOutInSession: boolean;
   login: (payload: LoginRequest) => Promise<PublicUser>;
   register: (payload: SignupRequest) => Promise<RegisterResult>;
-  logout: () => void;
+ logout: () => Promise<void>;
   refreshUser: () => Promise<PublicUser | null>;
   clearAuthState: () => void;
 }
@@ -141,18 +141,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const logout = useCallback(() => {
-    /**
-     * BACKEND INTEGRATION DEPENDENCY:
-     * `POST /api/auth/logout` does not yet exist on the Express server, so client JS
-     * cannot clear the HttpOnly `access_token` cookie directly.
-     * For now, we clear frontend AuthContext state and mark the current SPA session
-     * as logged out before redirecting to `/login`.
-     */
+const logout = useCallback(async (): Promise<void> => {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } finally {
     setUser(null);
     setHasLoggedOutInSession(true);
     router.replace("/login?loggedOut=1");
-  }, [router]);
+    router.refresh();
+  }
+}, [router]);
+
 
   const value = useMemo<AuthContextValue>(
     () => ({
