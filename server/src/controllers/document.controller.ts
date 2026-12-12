@@ -47,6 +47,12 @@ export async function uploadFilesWithMulter(
                 contentType: "application/pdf",
                 upsert: false,
             });
+
+          if (error || !data) {
+    throw new AppError("Failed to upload document", 500, {
+        code: "STORAGE_UPLOAD_FAILED",
+    });
+}
 const document = await createDocument({
     id: documentId,
     userId,
@@ -57,11 +63,7 @@ const document = await createDocument({
 });
             
 
-        if (error) {
-            throw new AppError("Failed to upload document", 500, {
-                code: "STORAGE_UPLOAD_FAILED",
-            });
-        }
+        
 
         return res.status(201).json({
             message: "Document uploaded successfully",

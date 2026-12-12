@@ -6,11 +6,10 @@ import { extractDocumentText } from "../services/document-processing.service.js"
 import { pool } from "../config/database.js";
 import { chunkDocumentPages } from "../utils/chunking.js";
 import { persistDocumentChunks } from "../services/document-chunk.service.js";
-
-import { generateEmbeddings } from "../services/embedding.service.js";
 import {
     generateAndStoreDocumentEmbeddings,
 } from "../services/document-embedding.service.js";
+import { searchSimilarChunks } from "../services/semantic-search.service.js";
 
 const documentRouter = Router();
 
@@ -53,21 +52,6 @@ documentRouter.post(
                 result.rows[0].storage_path
             );
             const chunks = chunkDocumentPages(documentId, pages);
-
-            // Start Chunks
-
-            const embeddings = await generateEmbeddings(
-    chunks?.map((chunk) => chunk.content)
-);
-
-console.log("Generated embeddings:", embeddings.length);
-console.log(
-    "First embedding dimensions:",
-    embeddings[0]?.embedding.length
-);
-console.log("Voyage embedding indexes:", embeddings.map((item) => item.index));
-
-// End Chunks
 
             const totalChunks = await persistDocumentChunks(
     documentId,
@@ -133,6 +117,72 @@ documentRouter.post(
                 documentId,
                 totalEmbeddings,
             });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+
+documentRouter.post(
+    "/search",
+    authenticate,
+    async (req, res, next) => {
+        try {
+            const userId = req.user?.userId;
+            const { question, limit = 5 } = req.body;
+
+            if (!userId) {
+                return res.status(401).json({
+                    success: false,
+                    message: "Authentication required",
+                });
+            }
+
+            if (
+                typeof question !== "string" ||
+                !question.trim()
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "A valid search question is required",
+                });
+            }
+
+            if (
+                !Number.isInteger(limit) ||
+                limit < 1 ||
+                limit > 20
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Limit must be an integer between 1 and 20",
+                });
+            }
+
+            const results = await searchSimilarChunks(
+                question,
+                userId,
+                limit
+            );
+
+            return res.status(200).json({
+                success: true,
+                question,
+                totalResults: results.length,
+                results: results.map((chunk) => ({
+                    content: chunk.content,
+                    reference: {
+                        documentId: chunk.documentId,
+                        filename: chunk.filename,
+                        pageNumber: chunk.pageNumber,
+                        chunkIndex: chunk.chunkIndex,
+                        chunkId: chunk.id,
+                    },
+                    similarity: chunk.similarity,
+                })),
+            });
+
         } catch (error) {
             next(error);
         }

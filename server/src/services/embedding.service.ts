@@ -20,9 +20,10 @@ export interface GeneratedEmbedding {
     index: number;
     embedding: number[];
 }
-
+export type EmbeddingInputType = "document" | "query";
 export async function generateEmbeddings(
-    texts: string[]
+    texts: string[],
+    inputType: EmbeddingInputType = "document"
 ): Promise<GeneratedEmbedding[]> {
     if (texts.length === 0) {
         return [];
@@ -41,7 +42,7 @@ export async function generateEmbeddings(
         body: JSON.stringify({
             input: texts,
             model: voyageConfig.model,
-            input_type: "document",
+            input_type: inputType,
             output_dimension: voyageConfig.dimensions,
         }),
     });
