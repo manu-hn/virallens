@@ -60,6 +60,7 @@ export async function getDocumentsApi(): Promise<BackendDocument[]> {
 /**
  * Uploads a PDF using XMLHttpRequest with credentials enabled so real upload progress is reported.
  */
+
 export function uploadPdfApi(
   file: File,
   onProgress?: (percent: number) => void
@@ -67,9 +68,13 @@ export function uploadPdfApi(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
+
     formData.append("file", file);
 
-    xhr.open("POST", `${getApiBaseUrl()}${API_ENDPOINTS.document.upload}`);
+    // Route through Next.js BFF instead of calling Render directly.
+    xhr.open("POST", `/api/backend${API_ENDPOINTS.document.upload}`);
+
+    // The frontend cookie belongs to the Vercel domain.
     xhr.withCredentials = true;
 
     xhr.upload.addEventListener("progress", (event) => {
@@ -84,6 +89,7 @@ export function uploadPdfApi(
 
     xhr.addEventListener("load", () => {
       let parsed: unknown = null;
+
       try {
         parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
       } catch {
@@ -129,6 +135,7 @@ export function uploadPdfApi(
     xhr.send(formData);
   });
 }
+
 
 export async function extractDocumentApi(
   documentId: string
