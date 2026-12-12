@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { upload } from "../middlewares/upload.middleware.js";
-import { uploadFilesWithMulter, getUserDocuments } from "../controllers/document.controller.js";
+import { uploadFilesWithMulter, getUserDocuments, deleteUserDocument, getDocumentPreview } from "../controllers/document.controller.js";
 import { extractDocumentText } from "../services/document-processing.service.js";
 import { pool } from "../config/database.js";
 import { chunkDocumentPages } from "../utils/chunking.js";
@@ -10,7 +10,7 @@ import {
     generateAndStoreDocumentEmbeddings,
 } from "../services/document-embedding.service.js";
 import { searchSimilarChunks } from "../services/semantic-search.service.js";
-import { updateDocumentStatus } from "../model/document.model.js";
+import {  updateDocumentStatus } from "../model/document.model.js";
 
 const documentRouter = Router();
 
@@ -225,8 +225,11 @@ documentRouter.post(
 
             const results = await searchSimilarChunks(
                 question,
-                userId,
-                limit
+                userId, 
+                 {
+                limit: limit,
+                minSimilarity: 0.40,
+            }
             );
 
             return res.status(200).json({
@@ -260,5 +263,17 @@ documentRouter.get(
     getUserDocuments
 );
 
+
+documentRouter.delete(
+    "/:documentId",
+    authenticate,
+    deleteUserDocument
+);
+
+documentRouter.get(
+    "/:documentId/preview",
+    authenticate,
+    getDocumentPreview
+);
 
 export default documentRouter;

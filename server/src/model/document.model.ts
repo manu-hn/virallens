@@ -74,3 +74,35 @@ export const getDocumentsByUserId = async (userId: string) => {
 
     return result.rows;
 };
+
+
+export const getDocumentById = async (
+    documentId: string,
+    userId: string
+) => {
+    const result = await pool.query(
+        `SELECT
+            id,
+            storage_path AS "storagePath"
+         FROM documents
+         WHERE id = $1 AND user_id = $2`,
+        [documentId, userId]
+    );
+
+    return result.rows[0] ?? null;
+};
+
+export const deleteDocumentByUserId = async (
+    documentId: string,
+    userId: string
+): Promise<boolean> => {
+    const result = await pool.query(
+        `DELETE FROM documents
+         WHERE id = $1 AND user_id = $2
+         RETURNING id`,
+        [documentId, userId]
+    );
+
+    return result.rowCount === 1;
+
+};

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { isPdfValidator } from "../validators/document.validator.js";
 import { supabase } from "../config/supabase.js";
 import { AppError } from "../utils/AppError.js";
-import { createDocument, getDocumentsByUserId } from "../model/document.model.js";
+import { createDocument, deleteDocumentByUserId, getDocumentById, getDocumentsByUserId } from "../model/document.model.js";
 
 export async function uploadFilesWithMulter(
     req: Request,
@@ -106,6 +106,141 @@ export async function getUserDocuments(
             totalDocuments: documents.length,
             documents,
         });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function deleteUserDocument(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const userId = req.user?.userId;
+        const documentId = req.params.documentId;
+
+if (typeof documentId !== "string" || !documentId.trim()) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid document ID",
+    });
+}
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required",
+            });
+        }
+
+        const document = await getDocumentById(
+            documentId,
+            userId
+        );
+
+        if (!document) {
+            return res.status(404).json({
+                success: false,
+                message: "Document not found",
+            });
+        }
+
+        const { error } = await supabase.storage
+            .from("user-documents")
+            .remove([document.storagePath]);
+
+        if (error) {
+            throw new AppError(
+                "Failed to delete document from storage",
+                500,
+                { code: "STORAGE_DELETE_FAILED" }
+            );
+        }
+
+        const deleted = await deleteDocumentByUserId(
+            documentId,
+            userId
+        );
+
+        if (!deleted) {
+            throw new AppError(
+                "Failed to delete document record",
+                500,
+                { code: "DOCUMENT_DELETE_FAILED" }
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Document deleted successfully",
+        });
+
+    } catch (error) {
+        next(error);
+    }
+}
+
+
+export async function getDocumentPreview(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const userId = req.user?.userId;
+        const documentId = req.params.documentId;
+
+        if (!userId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication required",
+            });
+        }
+
+        if (
+            typeof documentId !== "string" ||
+            !documentId.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid document ID",
+            });
+        }
+
+        const document = await getDocumentById(
+            documentId,
+            userId
+        );
+
+        if (!document) {
+            return res.status(404).json({
+                success: false,
+                message: "Document not found",
+            });
+        }
+
+        const { data, error } = await supabase.storage
+            .from("user-documents")
+            .createSignedUrl(
+                document.storagePath,
+                60 * 5
+            );
+
+        if (error || !data?.signedUrl) {
+            throw new AppError(
+                "Failed to generate document preview URL",
+                500,
+                { code: "PREVIEW_URL_GENERATION_FAILED" }
+            );
+        }
+
+        return res.status(200).json({
+            success: true,
+            previewUrl: data.signedUrl,
+            expiresIn: 300,
+        });
+
     } catch (error) {
         next(error);
     }

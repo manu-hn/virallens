@@ -136,9 +136,9 @@ function splitPageIntoSections(
         .replace(/\r\n/g, "\n")
         .replace(/[ \t]+/g, " ")
         .split("\n");
-if ([5, 6, 10].includes(pageNumber)) {
-    console.log("EXTRACTED LINES:", lines);
-}
+// if ([5, 6, 10].includes(pageNumber)) {
+//     console.log("EXTRACTED LINES:", lines);
+// }
     const sections: DocumentSection[] = [];
 
     let currentHeading = initialHeading;
