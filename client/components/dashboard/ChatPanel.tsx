@@ -7,14 +7,15 @@ import {
   askDocumentQuestionApi,
   MAX_CHAT_QUESTION_LENGTH,
 } from "@/lib/api/chat";
-import type { ChatMessage } from "@/types/api";
+import type { ChatMessage, DocumentItem } from "@/types/api";
 
 interface ChatPanelProps {
-  hasReadyDocument: boolean;
+  selectedDocuments: DocumentItem[];
+  completedCount: number;
 }
 
 const SUGGESTED_PROMPTS = [
-  "Summarize the main points of my uploaded document.",
+  "Summarize the main points of the selected document.",
   "What key findings, metrics, or deadlines are mentioned?",
   "What recommendations or conclusions does the document state?",
 ];
@@ -25,12 +26,18 @@ function createMessageId(prefix: string): string {
   return `${prefix}-${messageSequence}`;
 }
 
-export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
+export function ChatPanel({
+  selectedDocuments,
+  completedCount,
+}: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const hasSelectedDocuments = selectedDocuments.length > 0;
+  const selectedIds = selectedDocuments.map((doc) => doc.id);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -39,6 +46,13 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
   async function submitQuestion(rawQuestion: string) {
     const trimmed = rawQuestion.trim();
     setComposerError(null);
+
+    if (!hasSelectedDocuments) {
+      setComposerError(
+        "Select at least one completed document from your library before asking a question."
+      );
+      return;
+    }
 
     if (!trimmed) {
       setComposerError("Please enter a question about your documents.");
@@ -64,7 +78,7 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
     setIsSending(true);
 
     try {
-      const answerData = await askDocumentQuestionApi(trimmed);
+      const answerData = await askDocumentQuestionApi(trimmed, selectedIds);
 
       const assistantMessage: ChatMessage = {
         id: createMessageId("assistant"),
@@ -117,33 +131,55 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
       className="flex h-full min-h-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs lg:min-h-[540px]"
     >
       {/* Chat Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3 sm:px-5 sm:py-3.5">
-        <div>
-          <h1 className="text-sm font-semibold text-slate-900">
-            Document Chat
-          </h1>
-          <p className="text-xs text-slate-500">
-            Answers are grounded strictly in your indexed PDFs with source
-            citations.
-          </p>
+      <div className="flex flex-col gap-2 border-b border-slate-200/80 px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-sm font-semibold text-slate-900">
+              Document Chat
+            </h1>
+            <p className="text-xs text-slate-500">
+              Answers are grounded strictly in your selected completed PDFs.
+            </p>
+          </div>
+
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              disabled={isSending}
+              className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
+            >
+              Clear chat
+            </button>
+          )}
         </div>
 
-        {messages.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setMessages([])}
-            disabled={isSending}
-            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
-          >
-            Clear chat
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasSelectedDocuments ? (
+            selectedDocuments.map((doc) => (
+              <span
+                key={doc.id}
+                className="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700"
+                title={doc.filename}
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
+                <span className="truncate">{doc.filename}</span>
+              </span>
+            ))
+          ) : (
+            <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+              {completedCount === 0
+                ? "No completed documents yet — generate embeddings to chat"
+                : "Select at least one completed document from the library"}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Messages Area */}
       <div className="flex-1 overflow-y-auto bg-slate-50/50 px-4 py-5 sm:px-6">
         {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-lg flex-col items-center justify-center py-10 text-center">
+          <div className="mx-auto flex h-full max-w-lg flex-col items-center justify-center py-8 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
               <svg
                 className="h-6 w-6"
@@ -161,9 +197,11 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
               Ask a question about your documents
             </h2>
             <p className="mt-1.5 text-sm text-slate-600">
-              {hasReadyDocument
-                ? "Your document is indexed. Ask anything to receive a cited response."
-                : "Upload a PDF in the sidebar (or query previously indexed account PDFs) to receive grounded answers."}
+              {hasSelectedDocuments
+                ? `${selectedDocuments.length} completed document${selectedDocuments.length === 1 ? "" : "s"} selected. Ask anything to receive a cited response.`
+                : completedCount > 0
+                  ? "Select one or more completed documents from your Document Library to begin chatting."
+                  : "Upload a PDF and click Generate Embeddings to make it ready for chat."}
             </p>
 
             <div className="mt-6 flex w-full flex-col gap-2">
@@ -172,8 +210,8 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
                   key={prompt}
                   type="button"
                   onClick={() => void submitQuestion(prompt)}
-                  disabled={isSending}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left text-xs font-medium text-slate-700 transition-all hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-900 disabled:opacity-50"
+                  disabled={isSending || !hasSelectedDocuments}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-left text-xs font-medium text-slate-700 transition-all hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-900 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {prompt}
                 </button>
@@ -189,7 +227,9 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
                 return (
                   <div key={message.id} className="flex justify-end">
                     <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-3 text-sm leading-relaxed text-white shadow-xs sm:max-w-[75%]">
-                      <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                      <p className="whitespace-pre-wrap break-words">
+                        {message.content}
+                      </p>
                     </div>
                   </div>
                 );
@@ -219,7 +259,9 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
                       </div>
                     )}
 
-                    <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                    <p className="whitespace-pre-wrap break-words">
+                      {message.content}
+                    </p>
 
                     {message.citations && message.citations.length > 0 && (
                       <CitationList citations={message.citations} />
@@ -275,15 +317,23 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
               }}
               onKeyDown={handleKeyDown}
               maxLength={MAX_CHAT_QUESTION_LENGTH}
-              disabled={isSending}
-              placeholder="Ask a question about your uploaded PDFs... (Enter to send, Shift+Enter for new line)"
-              className="block w-full resize-none rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 disabled:opacity-60"
+              disabled={isSending || !hasSelectedDocuments}
+              placeholder={
+                hasSelectedDocuments
+                  ? "Ask a question about your selected PDFs... (Enter to send)"
+                  : "Select a completed PDF from the Document Library to ask questions..."
+              }
+              className="block w-full resize-none rounded-xl border border-slate-300 bg-slate-50/50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
 
           <button
             type="submit"
-            disabled={isSending || question.trim().length === 0}
+            disabled={
+              isSending ||
+              !hasSelectedDocuments ||
+              question.trim().length === 0
+            }
             className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm shadow-indigo-600/20 transition-all hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span>Send</span>
@@ -303,7 +353,7 @@ export function ChatPanel({ hasReadyDocument }: ChatPanelProps) {
 
         <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
           <span className="min-w-0">
-            Only facts found in your uploaded documents are returned.
+            Only facts found in your selected documents are returned.
           </span>
           <span className="shrink-0 font-mono">
             {question.length}/{MAX_CHAT_QUESTION_LENGTH}

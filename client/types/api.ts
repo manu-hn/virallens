@@ -50,6 +50,28 @@ export interface MeResponseData {
   user: PublicUser;
 }
 
+export type DocumentStatus =
+  | "uploaded"
+  | "processing"
+  | "completed"
+  | "failed";
+
+export interface BackendDocument {
+  id: string;
+  filename: string;
+  mimeType: string;
+  fileSize: number;
+  status: DocumentStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GetDocumentsResponse {
+  success: boolean;
+  totalDocuments: number;
+  documents: BackendDocument[];
+}
+
 export interface UploadDocumentResponse {
   message: string;
   documentId: string;
@@ -62,6 +84,7 @@ export interface ExtractDocumentResponse {
   documentId: string;
   totalPages: number;
   totalChunks: number;
+  status?: DocumentStatus;
 }
 
 export interface GenerateEmbeddingsResponse {
@@ -69,6 +92,22 @@ export interface GenerateEmbeddingsResponse {
   message: string;
   documentId: string;
   totalEmbeddings: number;
+  status?: DocumentStatus;
+}
+
+export interface DeleteDocumentResponse {
+  success: boolean;
+  message: string;
+}
+
+export interface DocumentPreviewResponse {
+  success: boolean;
+  previewUrl: string;
+  expiresIn: number;
+}
+
+export interface DocumentItem extends BackendDocument {
+  errorMessage?: string;
 }
 
 export interface SourceCitation {
@@ -84,26 +123,6 @@ export interface ChatAnswerData {
   answer: string;
   citations: SourceCitation[];
   insufficientContext: boolean;
-}
-
-export type DocumentProcessingStatus =
-  | "uploading"
-  | "extracting"
-  | "embedding"
-  | "ready"
-  | "error";
-
-export interface DocumentItem {
-  id: string;
-  filename: string;
-  fileSize: number;
-  uploadedAt: string;
-  status: DocumentProcessingStatus;
-  totalPages?: number;
-  totalChunks?: number;
-  totalEmbeddings?: number;
-  errorMessage?: string;
-  isMock?: boolean;
 }
 
 export interface ChatMessage {

@@ -1,10 +1,21 @@
 "use client";
 
-import type { DocumentItem, DocumentProcessingStatus } from "@/types/api";
+import type { DocumentItem, DocumentStatus } from "@/types/api";
 
 interface DocumentListProps {
-  sessionDocuments: DocumentItem[];
-  mockDocuments: DocumentItem[];
+  documents: DocumentItem[];
+  isLoading: boolean;
+  loadError: string | null;
+  onRetryLoad: () => void;
+  selectedDocumentIds: string[];
+  onToggleSelect: (documentId: string) => void;
+  processingDocumentIds: Record<string, boolean>;
+  previewingDocumentIds: Record<string, boolean>;
+  deletingDocumentIds: Record<string, boolean>;
+  documentErrors: Record<string, string>;
+  onGenerateEmbeddings: (documentId: string) => void;
+  onPreviewDocument: (documentId: string) => void;
+  onDeleteDocument: (documentId: string) => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -13,147 +24,296 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function StatusBadge({ status }: { status: DocumentProcessingStatus }) {
+function formatRelativeDate(isoDate: string): string {
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function StatusBadge({ status }: { status: DocumentStatus }) {
   switch (status) {
-    case "ready":
+    case "uploaded":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+          Uploaded
+        </span>
+      );
+    case "processing":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600" />
+          Processing
+        </span>
+      );
+    case "completed":
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          Ready
+          Completed
         </span>
       );
-    case "uploading":
-    case "extracting":
-    case "embedding":
-      return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-500" />
-          {status === "uploading"
-            ? "Uploading"
-            : status === "extracting"
-              ? "Extracting"
-              : "Indexing"}
-        </span>
-      );
-    case "error":
+    case "failed":
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
           Failed
         </span>
       );
   }
 }
 
-function DocumentRow({ doc }: { doc: DocumentItem }) {
-  return (
-    <li className="rounded-xl border border-slate-200/90 bg-white p-3 transition-colors hover:border-slate-300">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-            <svg
-              className="h-4 w-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              aria-hidden="true"
-            >
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-            </svg>
-          </span>
-          <div className="min-w-0">
-            <p
-              className="truncate text-xs font-semibold text-slate-900"
-              title={doc.filename}
-            >
-              {doc.filename}
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500">
-              <span>{formatFileSize(doc.fileSize)}</span>
-              {typeof doc.totalPages === "number" && (
-                <span>· {doc.totalPages}p</span>
-              )}
-              {typeof doc.totalChunks === "number" && (
-                <span>· {doc.totalChunks} chunks</span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          {doc.isMock ? (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-              Sample
-            </span>
-          ) : (
-            <StatusBadge status={doc.status} />
-          )}
-        </div>
-      </div>
-
-      {doc.errorMessage && (
-        <p className="mt-2 break-words text-[11px] text-rose-600">{doc.errorMessage}</p>
-      )}
-    </li>
-  );
+function getStatusDescription(status: DocumentStatus): string {
+  switch (status) {
+    case "uploaded":
+      return "Uploaded, not yet processed.";
+    case "processing":
+      return "Embeddings are being generated.";
+    case "completed":
+      return "Ready for chat.";
+    case "failed":
+      return "Processing failed. Retry embedding generation.";
+  }
 }
 
 export function DocumentList({
-  sessionDocuments,
-  mockDocuments,
+  documents,
+  isLoading,
+  loadError,
+  onRetryLoad,
+  selectedDocumentIds,
+  onToggleSelect,
+  processingDocumentIds,
+  previewingDocumentIds,
+  deletingDocumentIds,
+  documentErrors,
+  onGenerateEmbeddings,
+  onPreviewDocument,
+  onDeleteDocument,
 }: DocumentListProps) {
-  return (
-    <div className="flex flex-1 flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <div>
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Your Documents
-          </h2>
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
-            {sessionDocuments.length} uploaded
-          </span>
-        </div>
+  const completedCount = documents.filter(
+    (doc) => doc.status === "completed"
+  ).length;
 
-        {sessionDocuments.length === 0 ? (
-          <div className="mt-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center">
-            <p className="text-xs font-medium text-slate-700">
-              No PDFs uploaded in this session yet
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Upload a PDF above to index it and start asking questions.
-            </p>
-          </div>
-        ) : (
-          <ul className="mt-3 space-y-2">
-            {sessionDocuments.map((doc) => (
-              <DocumentRow key={doc.id} doc={doc} />
-            ))}
-          </ul>
-        )}
+  return (
+    <div className="flex flex-1 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            Document Library
+          </h2>
+          <p className="text-[11px] text-slate-500">
+            Select completed PDFs to include in chat
+          </p>
+        </div>
+        <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+          {completedCount}/{documents.length} ready
+        </span>
       </div>
 
-      {mockDocuments.length > 0 && (
-        <div className="border-t border-slate-100 pt-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Sample Library (Mock)
-            </h3>
-            <span className="text-[10px] font-medium text-slate-400">
-              Placeholder
-            </span>
-          </div>
-          <p className="mt-1 text-[11px] leading-4 text-slate-500">
-            Static preview items while backend document listing (
-            <code className="font-mono text-[10px]">GET /api/document</code>) is
-            pending. Chat queries search your uploaded PDFs.
-          </p>
-          <ul className="mt-2.5 space-y-2 opacity-80">
-            {mockDocuments.map((doc) => (
-              <DocumentRow key={doc.id} doc={doc} />
-            ))}
-          </ul>
+      {isLoading ? (
+        <div className="mt-4 space-y-2.5" aria-label="Loading documents">
+          {[1, 2, 3].map((item) => (
+            <div
+              key={item}
+              className="h-20 animate-pulse rounded-xl border border-slate-100 bg-slate-50"
+            />
+          ))}
         </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700"
+        >
+          <p className="break-words font-medium">{loadError}</p>
+          <button
+            type="button"
+            onClick={onRetryLoad}
+            className="mt-2 inline-flex items-center rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 transition-colors hover:bg-rose-100"
+          >
+            Retry
+          </button>
+        </div>
+      ) : documents.length === 0 ? (
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center">
+          <p className="text-xs font-medium text-slate-700">
+            No documents uploaded yet
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Upload a PDF above, then generate embeddings to start chatting.
+          </p>
+        </div>
+      ) : (
+        <ul className="mt-3 space-y-2.5">
+          {documents.map((doc) => {
+            const isProcessing =
+              Boolean(processingDocumentIds[doc.id]) ||
+              doc.status === "processing";
+            const isPreviewing = Boolean(previewingDocumentIds[doc.id]);
+            const isDeleting = Boolean(deletingDocumentIds[doc.id]);
+            const isCompleted = doc.status === "completed";
+            const isSelected =
+              isCompleted && selectedDocumentIds.includes(doc.id);
+            const errorMessage = documentErrors[doc.id] ?? doc.errorMessage;
+            const effectiveStatus: DocumentStatus = isProcessing
+              ? "processing"
+              : doc.status;
+
+            return (
+              <li
+                key={doc.id}
+                className={`rounded-xl border p-3 transition-colors ${
+                  isSelected
+                    ? "border-indigo-300 bg-indigo-50/35"
+                    : "border-slate-200/90 bg-white hover:border-slate-300"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <div className="pt-0.5">
+                      <input
+                        id={`select-doc-${doc.id}`}
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!isCompleted || isDeleting}
+                        onChange={() => onToggleSelect(doc.id)}
+                        aria-label={
+                          isCompleted
+                            ? `Select ${doc.filename} for chat`
+                            : `${doc.filename} cannot be selected until embeddings are completed`
+                        }
+                        title={
+                          isCompleted
+                            ? "Include in chat"
+                            : "Only completed documents can be selected for chat"
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+                      />
+                    </div>
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor={`select-doc-${doc.id}`}
+                        className={`block truncate text-xs font-semibold ${
+                          isCompleted
+                            ? "cursor-pointer text-slate-900"
+                            : "cursor-default text-slate-700"
+                        }`}
+                        title={doc.filename}
+                      >
+                        {doc.filename}
+                      </label>
+
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500">
+                        <span>{formatFileSize(doc.fileSize)}</span>
+                        {doc.createdAt && (
+                          <span>· {formatRelativeDate(doc.createdAt)}</span>
+                        )}
+                      </div>
+
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {getStatusDescription(effectiveStatus)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    <StatusBadge status={effectiveStatus} />
+                  </div>
+                </div>
+
+                {isProcessing && (
+                  <div
+                    role="status"
+                    className="mt-2.5 flex items-start gap-2 rounded-lg border border-indigo-100 bg-indigo-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-indigo-900"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"
+                    />
+                    <span className="min-w-0 break-words">
+                      Generating embeddings... This may take a few minutes
+                      depending on the document size. Please wait.
+                    </span>
+                  </div>
+                )}
+
+                {errorMessage && !isProcessing && (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] break-words text-rose-700"
+                  >
+                    {errorMessage}
+                  </p>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isCompleted && (
+                      <button
+                        type="button"
+                        onClick={() => onGenerateEmbeddings(doc.id)}
+                        disabled={isProcessing || isDeleting}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isProcessing && (
+                          <span
+                            aria-hidden="true"
+                            className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent"
+                          />
+                        )}
+                        {isProcessing
+                          ? "Generating..."
+                          : effectiveStatus === "failed"
+                            ? "Retry Embeddings"
+                            : "Generate Embeddings"}
+                      </button>
+                    )}
+
+                    {isCompleted && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleSelect(doc.id)}
+                        disabled={isDeleting}
+                        className={`inline-flex items-center rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                          isSelected
+                            ? "bg-indigo-100 text-indigo-800 hover:bg-indigo-200"
+                            : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        }`}
+                      >
+                        {isSelected ? "Selected for Chat" : "Select for Chat"}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onPreviewDocument(doc.id)}
+                      disabled={isPreviewing || isDeleting}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isPreviewing ? "Opening..." : "Preview"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onDeleteDocument(doc.id)}
+                      disabled={isDeleting || isProcessing}
+                      aria-label={`Delete ${doc.filename}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-rose-600 transition-colors hover:border-rose-200 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isDeleting ? "Deleting..." : "Delete"}
+                    </button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

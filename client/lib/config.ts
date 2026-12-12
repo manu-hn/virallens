@@ -17,12 +17,16 @@ export const API_ENDPOINTS = {
     // Pending backend endpoint: POST /api/auth/logout (required to clear HttpOnly access_token cookie)
   },
   document: {
+    list: "/api/document",
     upload: "/api/document/files/upload",
     extract: (documentId: string) =>
       `/api/document/${encodeURIComponent(documentId)}/extract`,
     generateEmbeddings: (documentId: string) =>
       `/api/document/${encodeURIComponent(documentId)}/generate-embeddings`,
-    // Pending backend endpoint: GET /api/document (required to list persisted user documents)
+    delete: (documentId: string) =>
+      `/api/document/${encodeURIComponent(documentId)}`,
+    preview: (documentId: string) =>
+      `/api/document/${encodeURIComponent(documentId)}/preview`,
   },
   chat: {
     ask: "/api/chat",

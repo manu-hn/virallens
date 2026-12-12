@@ -2,54 +2,17 @@
 
 import { useRef, useState } from "react";
 import { ApiClientError } from "@/lib/api-client";
-import {
-  type IngestionStage,
-  ingestPdfDocument,
-  validatePdfFile,
-} from "@/lib/api/documents";
-import type { DocumentItem } from "@/types/api";
+import { uploadPdfApi, validatePdfFile } from "@/lib/api/documents";
 
 interface PdfUploadCardProps {
-  onDocumentAdded: (doc: DocumentItem) => void;
-  onDocumentUpdated: (id: string, patch: Partial<DocumentItem>) => void;
+  onUploadComplete: (documentId: string, filename: string) => Promise<void> | void;
 }
 
-function getStageLabel(stage: IngestionStage | null): string {
-  if (!stage) return "";
-  switch (stage.stage) {
-    case "uploading":
-      return `Uploading PDF (${stage.progress}%)...`;
-    case "extracting":
-      return "Extracting text & chunking pages...";
-    case "embedding":
-      return `Generating embeddings (${stage.totalChunks} chunks)...`;
-    case "ready":
-      return "Document indexed and ready for chat!";
-  }
-}
-
-function getStageProgress(stage: IngestionStage | null): number {
-  if (!stage) return 0;
-  switch (stage.stage) {
-    case "uploading":
-      return Math.max(5, Math.round(stage.progress * 0.5));
-    case "extracting":
-      return 68;
-    case "embedding":
-      return 88;
-    case "ready":
-      return 100;
-  }
-}
-
-export function PdfUploadCard({
-  onDocumentAdded,
-  onDocumentUpdated,
-}: PdfUploadCardProps) {
+export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [stage, setStage] = useState<IngestionStage | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -63,63 +26,27 @@ export function PdfUploadCard({
       return;
     }
 
-    const tempId = `temp-${Date.now()}`;
-    onDocumentAdded({
-      id: tempId,
-      filename: file.name,
-      fileSize: file.size,
-      uploadedAt: new Date().toISOString(),
-      status: "uploading",
-    });
-
-    setIsProcessing(true);
-    setStage({ stage: "uploading", progress: 0 });
-
-    let activeId = tempId;
+    setIsUploading(true);
+    setUploadProgress(0);
 
     try {
-      const result = await ingestPdfDocument(file, (nextStage) => {
-        setStage(nextStage);
-
-        if (nextStage.stage === "extracting") {
-          onDocumentUpdated(activeId, {
-            id: nextStage.documentId,
-            status: "extracting",
-          });
-          activeId = nextStage.documentId;
-        } else if (nextStage.stage === "embedding") {
-          onDocumentUpdated(activeId, {
-            status: "embedding",
-            totalPages: nextStage.totalPages,
-            totalChunks: nextStage.totalChunks,
-          });
-        } else if (nextStage.stage === "ready") {
-          onDocumentUpdated(activeId, {
-            status: "ready",
-            totalPages: nextStage.totalPages,
-            totalChunks: nextStage.totalChunks,
-            totalEmbeddings: nextStage.totalEmbeddings,
-          });
-        }
+      const uploadResult = await uploadPdfApi(file, (percent) => {
+        setUploadProgress(percent);
       });
 
+      await onUploadComplete(uploadResult.documentId, file.name);
       setSuccessMessage(
-        `"${file.name}" indexed (${result.totalPages} pages, ${result.totalChunks} chunks).`
+        `"${file.name}" uploaded. Click "Generate Embeddings" to prepare it for chat.`
       );
     } catch (error) {
       const message =
         error instanceof ApiClientError
           ? error.message
-          : "Failed to upload and process PDF.";
-
-      onDocumentUpdated(activeId, {
-        status: "error",
-        errorMessage: message,
-      });
+          : "Failed to upload PDF.";
       setErrorMessage(message);
-      setStage(null);
     } finally {
-      setIsProcessing(false);
+      setIsUploading(false);
+      setUploadProgress(0);
       if (inputRef.current) {
         inputRef.current.value = "";
       }
@@ -136,15 +63,13 @@ export function PdfUploadCard({
   function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
-    if (isProcessing) return;
+    if (isUploading) return;
 
     const file = event.dataTransfer.files?.[0];
     if (file) {
       void processFile(file);
     }
   }
-
-  const progressPercent = getStageProgress(stage);
 
   return (
     <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
@@ -158,7 +83,7 @@ export function PdfUploadCard({
       <div
         onDragOver={(event) => {
           event.preventDefault();
-          if (!isProcessing) setIsDragging(true);
+          if (!isUploading) setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
@@ -166,7 +91,7 @@ export function PdfUploadCard({
           isDragging
             ? "border-indigo-500 bg-indigo-50/70"
             : "border-slate-200 bg-slate-50/60 hover:border-slate-300"
-        } ${isProcessing ? "pointer-events-none opacity-75" : ""}`}
+        } ${isUploading ? "pointer-events-none opacity-75" : ""}`}
       >
         <input
           ref={inputRef}
@@ -174,7 +99,7 @@ export function PdfUploadCard({
           type="file"
           accept="application/pdf,.pdf"
           onChange={handleFileInputChange}
-          disabled={isProcessing}
+          disabled={isUploading}
           className="sr-only"
         />
 
@@ -196,7 +121,7 @@ export function PdfUploadCard({
 
           <div className="min-w-0">
             <p className="text-xs font-medium text-slate-700 lg:mt-2.5">
-              <span className="lg:hidden">Select a PDF to index</span>
+              <span className="lg:hidden">Select a PDF to upload</span>
               <span className="hidden lg:inline">
                 Drag and drop a PDF here, or{" "}
                 <label
@@ -208,11 +133,9 @@ export function PdfUploadCard({
               </span>
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 lg:mt-1">
-              <span className="lg:hidden">
-                Extracts text &amp; indexes vectors.
-              </span>
+              <span className="lg:hidden">PDF files up to 10 MiB.</span>
               <span className="hidden lg:inline">
-                Automatically extracts text, chunks pages, and indexes vectors.
+                Upload your PDF, then generate embeddings when ready to chat.
               </span>
             </p>
           </div>
@@ -226,16 +149,16 @@ export function PdfUploadCard({
         </label>
       </div>
 
-      {isProcessing && stage && (
+      {isUploading && (
         <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
           <div className="flex items-center justify-between gap-2 text-xs font-medium text-indigo-900">
-            <span className="min-w-0 break-words">{getStageLabel(stage)}</span>
-            <span className="shrink-0 font-mono">{progressPercent}%</span>
+            <span className="min-w-0 break-words">Uploading PDF...</span>
+            <span className="shrink-0 font-mono">{uploadProgress}%</span>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
             <div
-              className="h-full rounded-full bg-indigo-600 transition-all duration-300"
-              style={{ width: `${progressPercent}%` }}
+              className="h-full rounded-full bg-indigo-600 transition-all duration-200"
+              style={{ width: `${Math.max(5, uploadProgress)}%` }}
             />
           </div>
         </div>
@@ -258,7 +181,7 @@ export function PdfUploadCard({
         </div>
       )}
 
-      {successMessage && !isProcessing && (
+      {successMessage && !isUploading && (
         <div
           role="status"
           className="mt-3 flex items-start justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800"

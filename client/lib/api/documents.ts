@@ -6,8 +6,12 @@ import {
 } from "@/lib/api-client";
 import { API_ENDPOINTS, getApiBaseUrl } from "@/lib/config";
 import type {
+  BackendDocument,
+  DeleteDocumentResponse,
+  DocumentPreviewResponse,
   ExtractDocumentResponse,
   GenerateEmbeddingsResponse,
+  GetDocumentsResponse,
   UploadDocumentResponse,
 } from "@/types/api";
 
@@ -31,6 +35,26 @@ export function validatePdfFile(file: File): string | null {
   }
 
   return null;
+}
+
+export async function getDocumentsApi(): Promise<BackendDocument[]> {
+  const response = await apiRequest<GetDocumentsResponse>(
+    API_ENDPOINTS.document.list,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+
+  if (!response || !Array.isArray(response.documents)) {
+    throw new ApiClientError(
+      "Received an unexpected response while loading documents.",
+      500,
+      { code: "INVALID_RESPONSE" }
+    );
+  }
+
+  return response.documents;
 }
 
 /**
@@ -120,73 +144,64 @@ export async function extractDocumentApi(
 export async function generateEmbeddingsApi(
   documentId: string
 ): Promise<GenerateEmbeddingsResponse> {
-  return apiRequest<GenerateEmbeddingsResponse>(
+  const response = await apiRequest<GenerateEmbeddingsResponse>(
     API_ENDPOINTS.document.generateEmbeddings(documentId),
     {
       method: "POST",
     }
   );
+
+  if (!response || response.success !== true) {
+    throw new ApiClientError(
+      "Unexpected response from embedding generation service.",
+      500,
+      { code: "INVALID_RESPONSE" }
+    );
+  }
+
+  return response;
 }
 
-export type IngestionStage =
-  | { stage: "uploading"; progress: number }
-  | { stage: "extracting"; documentId: string }
-  | { stage: "embedding"; documentId: string; totalPages: number; totalChunks: number }
-  | {
-      stage: "ready";
-      documentId: string;
-      totalPages: number;
-      totalChunks: number;
-      totalEmbeddings: number;
-    };
-
 /**
- * Runs the full existing backend PDF ingestion pipeline:
- * 1. POST /api/document/files/upload
- * 2. POST /api/document/:documentId/extract
- * 3. POST /api/document/:documentId/generate-embeddings
+ * Ensures text extraction/chunking has run for the document, then synchronously
+ * invokes `POST /api/document/:documentId/generate-embeddings` and awaits completion.
  */
-export async function ingestPdfDocument(
-  file: File,
-  onStageChange?: (state: IngestionStage) => void
-): Promise<{
-  documentId: string;
-  totalPages: number;
-  totalChunks: number;
-  totalEmbeddings: number;
-}> {
-  onStageChange?.({ stage: "uploading", progress: 0 });
+export async function processDocumentEmbeddings(
+  documentId: string
+): Promise<GenerateEmbeddingsResponse> {
+  await extractDocumentApi(documentId);
+  return generateEmbeddingsApi(documentId);
+}
 
-  const uploadResult = await uploadPdfApi(file, (percent) => {
-    onStageChange?.({ stage: "uploading", progress: percent });
-  });
+export async function deleteDocumentApi(
+  documentId: string
+): Promise<DeleteDocumentResponse> {
+  return apiRequest<DeleteDocumentResponse>(
+    API_ENDPOINTS.document.delete(documentId),
+    {
+      method: "DELETE",
+    }
+  );
+}
 
-  const { documentId } = uploadResult;
-  onStageChange?.({ stage: "extracting", documentId });
+export async function getDocumentPreviewApi(
+  documentId: string
+): Promise<DocumentPreviewResponse> {
+  const response = await apiRequest<DocumentPreviewResponse>(
+    API_ENDPOINTS.document.preview(documentId),
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
 
-  const extractResult = await extractDocumentApi(documentId);
+  if (!response || typeof response.previewUrl !== "string") {
+    throw new ApiClientError(
+      "Failed to retrieve document preview link.",
+      500,
+      { code: "INVALID_RESPONSE" }
+    );
+  }
 
-  onStageChange?.({
-    stage: "embedding",
-    documentId,
-    totalPages: extractResult.totalPages,
-    totalChunks: extractResult.totalChunks,
-  });
-
-  const embeddingResult = await generateEmbeddingsApi(documentId);
-
-  onStageChange?.({
-    stage: "ready",
-    documentId,
-    totalPages: extractResult.totalPages,
-    totalChunks: extractResult.totalChunks,
-    totalEmbeddings: embeddingResult.totalEmbeddings,
-  });
-
-  return {
-    documentId,
-    totalPages: extractResult.totalPages,
-    totalChunks: extractResult.totalChunks,
-    totalEmbeddings: embeddingResult.totalEmbeddings,
-  };
+  return response;
 }
