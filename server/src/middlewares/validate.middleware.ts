@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { ZodType } from "zod";
-import type { ApiErrorDetail } from "../types/api.types.js";
+import type { ApiErrorDetail,  } from "../types/api.types.js";
 import { AppError } from "../utils/AppError.js";
 
 export interface ValidationSchemas {

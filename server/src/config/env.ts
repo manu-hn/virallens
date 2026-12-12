@@ -37,6 +37,8 @@ const envSchema = z.object({
     VOYAGE_API_KEY: z.string().min(1, "VOYAGE_API_KEY is required"),
     VOYAGE_EMBEDDING_MODEL: z.string().default("voyage-4"),
     VOYAGE_EMBEDDING_DIMENSIONS: z.coerce.number().positive().default(1024),
+    GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
+    GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -72,4 +74,6 @@ export const {
     VOYAGE_API_KEY,
     VOYAGE_EMBEDDING_MODEL,
     VOYAGE_EMBEDDING_DIMENSIONS,
+    GEMINI_API_KEY,
+    GEMINI_MODEL
 } = env;

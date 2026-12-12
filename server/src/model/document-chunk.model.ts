@@ -1,4 +1,3 @@
-
 import type { PoolClient } from "pg";
 import type { DocumentChunk } from "../utils/chunking.js";
 
@@ -10,7 +9,7 @@ export async function replaceDocumentChunks(
 ): Promise<void> {
     // Remove previously generated chunks for this document.
     await client.query(
-        `DELETE FROM document_chunks
+        `DELETE FROM public.document_chunks
          WHERE document_id = $1 AND user_id = $2`,
         [documentId, userId]
     );
@@ -22,14 +21,15 @@ export async function replaceDocumentChunks(
     const values: unknown[] = [];
 
     const placeholders = chunks.map((chunk, index) => {
-        const offset = index * 5;
+        const offset = index * 6;
 
         values.push(
             documentId,
             userId,
             chunk.chunkIndex,
             chunk.pageNumber,
-            chunk.content
+            chunk.content,
+            chunk.documentHeading
         );
 
         return `(
@@ -37,13 +37,14 @@ export async function replaceDocumentChunks(
             $${offset + 2},
             $${offset + 3},
             $${offset + 4},
-            $${offset + 5}
+            $${offset + 5},
+            $${offset + 6}
         )`;
     });
 
     await client.query(
-        `INSERT INTO document_chunks
-            (document_id, user_id, chunk_index, page_number, content)
+        `INSERT INTO public.document_chunks
+            (document_id, user_id, chunk_index, page_number, content, document_heading)
          VALUES ${placeholders.join(", ")}`,
         values
     );

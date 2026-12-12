@@ -52,7 +52,14 @@ documentRouter.post(
                 result.rows[0].storage_path
             );
             const chunks = chunkDocumentPages(documentId, pages);
-
+console.log(
+    "Generated chunks with headings:",
+    chunks.map(chunk => ({
+        pageNumber: chunk.pageNumber,
+        chunkIndex: chunk.chunkIndex,
+        documentHeading: chunk.documentHeading,
+    }))
+);
             const totalChunks = await persistDocumentChunks(
     documentId,
     userId,
@@ -172,6 +179,7 @@ documentRouter.post(
                 totalResults: results.length,
                 results: results.map((chunk) => ({
                     content: chunk.content,
+                     documentHeading: chunk.documentHeading,
                     reference: {
                         documentId: chunk.documentId,
                         filename: chunk.filename,

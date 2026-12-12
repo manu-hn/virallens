@@ -2,10 +2,13 @@
 import { pool } from "../config/database.js";
 import { generateEmbeddings } from "./embedding.service.js";
 
+
+
 export interface RetrievedChunk {
     id: string;
     documentId: string;
     filename: string;
+    documentHeading: string | null;
     pageNumber: number;
     chunkIndex: number;
     content: string;
@@ -46,16 +49,17 @@ export async function searchSimilarChunks(
     // Retrieve the most relevant chunks belonging to this user.
     const result = await pool.query<RetrievedChunk>(
         `
-        SELECT
-            dc.id,
-            dc.document_id AS "documentId",
-            d.filename,
-            dc.page_number AS "pageNumber",
-            dc.chunk_index AS "chunkIndex",
-            dc.content,
-            (
-                1 - (dc.embedding <=> $1::public.vector)
-            )::float8 AS similarity
+      SELECT
+    dc.id,
+    dc.document_id AS "documentId",
+    d.filename,
+    dc.document_heading AS "documentHeading",
+    dc.page_number AS "pageNumber",
+    dc.chunk_index AS "chunkIndex",
+    dc.content,
+    (
+        1 - (dc.embedding <=> $1::public.vector)
+    )::float8 AS similarity
 
         FROM public.document_chunks dc
 
@@ -72,6 +76,8 @@ export async function searchSimilarChunks(
         `,
         [vectorString, userId, limit]
     );
+
+ 
 
     return result.rows;
 }
