@@ -44,6 +44,14 @@ function LoginFormContent() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
+
+  useEffect(() => {
+  if (loggedOut) {
+    setSuccessMessage(null);
+    setApiError(null);
+    setIsSubmitting(false);
+  }
+}, [loggedOut]);
   useEffect(() => {
     if (
       !isAuthLoading &&
@@ -157,14 +165,14 @@ function LoginFormContent() {
         </div>
       )}
 
-      {successMessage && (
-        <div
-          role="status"
-          className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-        >
-          {successMessage}
-        </div>
-      )}
+      {successMessage && !loggedOut && (
+  <div
+    role="status"
+    className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+  >
+    {successMessage}
+  </div>
+)}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div>
