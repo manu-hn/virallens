@@ -1,7 +1,55 @@
 
 import { pool } from "../config/database.js";
 import { voyageConfig } from "../config/voyage.js";
-import { generateEmbeddings } from "./embedding.service.js";
+import { sleep } from "../utils/constants.js";
+import { generateEmbeddings, type GeneratedEmbedding } from "./embedding.service.js";
+
+
+
+const MAX_ESTIMATED_BATCH_TOKENS = 3_000;
+const MIN_REQUEST_INTERVAL_MS = 20_000;
+
+function estimateTokens(text: string): number {
+    return Math.ceil(text.length / 4);
+}
+
+function createEmbeddingBatches<T extends { content: string }>(
+    chunks: T[]
+): T[][] {
+    const batches: T[][] = [];
+    let currentBatch: T[] = [];
+    let currentTokens = 0;
+
+    for (const chunk of chunks) {
+        const tokens = estimateTokens(chunk.content);
+
+        if (tokens > MAX_ESTIMATED_BATCH_TOKENS) {
+            throw new Error(
+                "A document chunk exceeds the configured embedding batch limit"
+            );
+        }
+
+        if (
+            currentBatch.length > 0 &&
+            currentTokens + tokens > MAX_ESTIMATED_BATCH_TOKENS
+        ) {
+            batches.push(currentBatch);
+            currentBatch = [];
+            currentTokens = 0;
+        }
+
+        currentBatch.push(chunk);
+        currentTokens += tokens;
+    }
+
+    if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+    }
+
+    return batches;
+}
+
+
 
 export async function generateAndStoreDocumentEmbeddings(
     documentId: string,
@@ -25,11 +73,39 @@ export async function generateAndStoreDocumentEmbeddings(
         content: string;
     }[];
 
-    // Step 2: Generate embeddings through Voyage AI.
-    const embeddings = await generateEmbeddings(
-        chunks.map((chunk) => chunk.content)
+   // Step 2: Generate embeddings in sequential batches.
+const batches = createEmbeddingBatches(chunks);
+
+const embeddings: GeneratedEmbedding[] = [];
+let lastRequestStartedAt = 0;
+let globalIndex = 0;
+
+for (const batch of batches) {
+    if (lastRequestStartedAt > 0) {
+        const elapsed = Date.now() - lastRequestStartedAt;
+        const remaining = MIN_REQUEST_INTERVAL_MS - elapsed;
+
+        if (remaining > 0) {
+            await sleep(remaining);
+        }
+    }
+
+    lastRequestStartedAt = Date.now();
+
+    const batchEmbeddings = await generateEmbeddings(
+        batch.map((chunk) => chunk.content),
+        "document"
     );
 
+    for (const item of batchEmbeddings) {
+        embeddings.push({
+            index: globalIndex + item.index,
+            embedding: item.embedding,
+        });
+    }
+
+    globalIndex += batch.length;
+}
     const client = await pool.connect();
 
     try {
