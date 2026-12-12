@@ -1,6 +1,10 @@
 "use client";
 
-import type { DocumentItem, DocumentStatus } from "@/types/api";
+import type {
+  DocumentItem,
+  DocumentStatus,
+  LocalProcessingPhase,
+} from "@/types/api";
 
 interface DocumentListProps {
   documents: DocumentItem[];
@@ -9,11 +13,11 @@ interface DocumentListProps {
   onRetryLoad: () => void;
   selectedDocumentIds: string[];
   onToggleSelect: (documentId: string) => void;
-  processingDocumentIds: Record<string, boolean>;
+  processingPhases: Record<string, LocalProcessingPhase>;
   previewingDocumentIds: Record<string, boolean>;
   deletingDocumentIds: Record<string, boolean>;
   documentErrors: Record<string, string>;
-  onGenerateEmbeddings: (documentId: string) => void;
+  onRetryProcessing: (documentId: string) => void;
   onPreviewDocument: (documentId: string) => void;
   onDeleteDocument: (documentId: string) => void;
 }
@@ -33,7 +37,40 @@ function formatRelativeDate(isoDate: string): string {
   });
 }
 
-function StatusBadge({ status }: { status: DocumentStatus }) {
+function StatusBadge({
+  status,
+  localPhase,
+}: {
+  status: DocumentStatus;
+  localPhase?: LocalProcessingPhase;
+}) {
+  if (localPhase === "queued") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+        <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+        Queued
+      </span>
+    );
+  }
+
+  if (localPhase === "extracting") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600" />
+        Extracting
+      </span>
+    );
+  }
+
+  if (localPhase === "embedding") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600" />
+        Embedding
+      </span>
+    );
+  }
+
   switch (status) {
     case "uploaded":
       return (
@@ -53,7 +90,7 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          Completed
+          Ready to chat
         </span>
       );
     case "failed":
@@ -66,17 +103,49 @@ function StatusBadge({ status }: { status: DocumentStatus }) {
   }
 }
 
-function getStatusDescription(status: DocumentStatus): string {
+function getStatusDescription(
+  status: DocumentStatus,
+  localPhase?: LocalProcessingPhase
+): string {
+  if (localPhase === "queued") {
+    return "Uploaded — queued for automatic processing.";
+  }
+  if (localPhase === "extracting") {
+    return "Extracting text and chunking pages...";
+  }
+  if (localPhase === "embedding") {
+    return "Generating semantic embeddings...";
+  }
+
   switch (status) {
     case "uploaded":
-      return "Uploaded, not yet processed.";
+      return "Uploaded — processing begins automatically.";
     case "processing":
-      return "Embeddings are being generated.";
+      return "Processing in progress on server.";
     case "completed":
-      return "Ready for chat.";
+      return "Ready to chat.";
     case "failed":
-      return "Processing failed. Retry embedding generation.";
+      return "Processing failed. Retry to prepare for chat.";
   }
+}
+
+function getProcessingNotice(
+  status: DocumentStatus,
+  localPhase?: LocalProcessingPhase
+): string | null {
+  if (localPhase === "queued") {
+    return "Queued for processing. Extraction and embedding generation will begin automatically.";
+  }
+  if (localPhase === "extracting") {
+    return "Extracting text and chunking pages... Please wait.";
+  }
+  if (localPhase === "embedding") {
+    return "Generating embeddings... This may take a few minutes depending on the document size. Please wait.";
+  }
+  if (status === "processing") {
+    return "Document processing is marked in progress on the server. Refresh to check for completion.";
+  }
+  return null;
 }
 
 export function DocumentList({
@@ -86,16 +155,16 @@ export function DocumentList({
   onRetryLoad,
   selectedDocumentIds,
   onToggleSelect,
-  processingDocumentIds,
+  processingPhases,
   previewingDocumentIds,
   deletingDocumentIds,
   documentErrors,
-  onGenerateEmbeddings,
+  onRetryProcessing,
   onPreviewDocument,
   onDeleteDocument,
 }: DocumentListProps) {
   const completedCount = documents.filter(
-    (doc) => doc.status === "completed"
+    (doc) => doc.status === "completed" && !processingPhases[doc.id]
   ).length;
 
   return (
@@ -143,24 +212,31 @@ export function DocumentList({
             No documents uploaded yet
           </p>
           <p className="mt-1 text-[11px] text-slate-500">
-            Upload a PDF above, then generate embeddings to start chatting.
+            Upload a PDF above—ViralLens will automatically extract, index, and
+            prepare it for chat.
           </p>
         </div>
       ) : (
         <ul className="mt-3 space-y-2.5">
           {documents.map((doc) => {
+            const localPhase = processingPhases[doc.id];
+            const isLocallyProcessing = Boolean(localPhase);
             const isProcessing =
-              Boolean(processingDocumentIds[doc.id]) ||
-              doc.status === "processing";
+              isLocallyProcessing || doc.status === "processing";
             const isPreviewing = Boolean(previewingDocumentIds[doc.id]);
             const isDeleting = Boolean(deletingDocumentIds[doc.id]);
-            const isCompleted = doc.status === "completed";
+            const isCompleted =
+              doc.status === "completed" && !isLocallyProcessing;
             const isSelected =
               isCompleted && selectedDocumentIds.includes(doc.id);
             const errorMessage = documentErrors[doc.id] ?? doc.errorMessage;
-            const effectiveStatus: DocumentStatus = isProcessing
+            const effectiveStatus: DocumentStatus = isLocallyProcessing
               ? "processing"
               : doc.status;
+            const processingNotice = getProcessingNotice(
+              effectiveStatus,
+              localPhase
+            );
 
             return (
               <li
@@ -183,7 +259,7 @@ export function DocumentList({
                         aria-label={
                           isCompleted
                             ? `Select ${doc.filename} for chat`
-                            : `${doc.filename} cannot be selected until embeddings are completed`
+                            : `${doc.filename} cannot be selected until processing completes`
                         }
                         title={
                           isCompleted
@@ -215,28 +291,32 @@ export function DocumentList({
                       </div>
 
                       <p className="mt-1 text-[11px] text-slate-500">
-                        {getStatusDescription(effectiveStatus)}
+                        {getStatusDescription(effectiveStatus, localPhase)}
                       </p>
                     </div>
                   </div>
 
                   <div className="shrink-0">
-                    <StatusBadge status={effectiveStatus} />
+                    <StatusBadge
+                      status={effectiveStatus}
+                      localPhase={localPhase}
+                    />
                   </div>
                 </div>
 
-                {isProcessing && (
+                {processingNotice && (
                   <div
                     role="status"
                     className="mt-2.5 flex items-start gap-2 rounded-lg border border-indigo-100 bg-indigo-50/70 px-2.5 py-2 text-[11px] leading-relaxed text-indigo-900"
                   >
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-indigo-600 border-t-transparent ${
+                        localPhase === "queued" ? "opacity-60" : "animate-spin"
+                      }`}
                     />
                     <span className="min-w-0 break-words">
-                      Generating embeddings... This may take a few minutes
-                      depending on the document size. Please wait.
+                      {processingNotice}
                     </span>
                   </div>
                 )}
@@ -252,24 +332,14 @@ export function DocumentList({
 
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {!isCompleted && (
+                    {effectiveStatus === "failed" && !isLocallyProcessing && (
                       <button
                         type="button"
-                        onClick={() => onGenerateEmbeddings(doc.id)}
-                        disabled={isProcessing || isDeleting}
+                        onClick={() => onRetryProcessing(doc.id)}
+                        disabled={isDeleting}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {isProcessing && (
-                          <span
-                            aria-hidden="true"
-                            className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent"
-                          />
-                        )}
-                        {isProcessing
-                          ? "Generating..."
-                          : effectiveStatus === "failed"
-                            ? "Retry Embeddings"
-                            : "Generate Embeddings"}
+                        Retry Processing
                       </button>
                     )}
 
@@ -302,7 +372,7 @@ export function DocumentList({
                     <button
                       type="button"
                       onClick={() => onDeleteDocument(doc.id)}
-                      disabled={isDeleting || isProcessing}
+                      disabled={isDeleting || isLocallyProcessing}
                       aria-label={`Delete ${doc.filename}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-rose-600 transition-colors hover:border-rose-200 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                     >

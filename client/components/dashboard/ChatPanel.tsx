@@ -12,6 +12,7 @@ import type { ChatMessage, DocumentItem } from "@/types/api";
 interface ChatPanelProps {
   selectedDocuments: DocumentItem[];
   completedCount: number;
+  hasProcessingDocuments?: boolean;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -29,6 +30,7 @@ function createMessageId(prefix: string): string {
 export function ChatPanel({
   selectedDocuments,
   completedCount,
+  hasProcessingDocuments = false,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
@@ -50,6 +52,13 @@ export function ChatPanel({
     if (!hasSelectedDocuments) {
       setComposerError(
         "Select at least one completed document from your library before asking a question."
+      );
+      return;
+    }
+
+    if (selectedDocuments.some((doc) => doc.status !== "completed")) {
+      setComposerError(
+        "One or more selected documents are not ready yet. Please wait for processing to complete."
       );
       return;
     }
@@ -168,9 +177,18 @@ export function ChatPanel({
             ))
           ) : (
             <span className="inline-flex items-center rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-              {completedCount === 0
-                ? "No completed documents yet — generate embeddings to chat"
-                : "Select at least one completed document from the library"}
+              {hasProcessingDocuments
+                ? "Processing uploaded documents — ready to chat once complete"
+                : completedCount === 0
+                  ? "Upload a PDF to prepare it automatically for chat"
+                  : "Select at least one completed document from the library"}
+            </span>
+          )}
+
+          {hasSelectedDocuments && hasProcessingDocuments && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-500" />
+              New upload processing in background
             </span>
           )}
         </div>
@@ -199,9 +217,11 @@ export function ChatPanel({
             <p className="mt-1.5 text-sm text-slate-600">
               {hasSelectedDocuments
                 ? `${selectedDocuments.length} completed document${selectedDocuments.length === 1 ? "" : "s"} selected. Ask anything to receive a cited response.`
-                : completedCount > 0
-                  ? "Select one or more completed documents from your Document Library to begin chatting."
-                  : "Upload a PDF and click Generate Embeddings to make it ready for chat."}
+                : hasProcessingDocuments
+                  ? "Your uploaded PDF is currently being extracted and indexed. It will become available for chat automatically once completed."
+                  : completedCount > 0
+                    ? "Select one or more completed documents from your Document Library to begin chatting."
+                    : "Upload a PDF and ViralLens will automatically prepare it for RAG chat."}
             </p>
 
             <div className="mt-6 flex w-full flex-col gap-2">

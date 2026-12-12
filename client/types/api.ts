@@ -56,6 +56,8 @@ export type DocumentStatus =
   | "completed"
   | "failed";
 
+export type LocalProcessingPhase = "queued" | "extracting" | "embedding";
+
 export interface BackendDocument {
   id: string;
   filename: string;

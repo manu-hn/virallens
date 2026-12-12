@@ -174,9 +174,12 @@ export async function generateEmbeddingsApi(
  * invokes `POST /api/document/:documentId/generate-embeddings` and awaits completion.
  */
 export async function processDocumentEmbeddings(
-  documentId: string
+  documentId: string,
+  onPhaseChange?: (phase: "extracting" | "embedding") => void
 ): Promise<GenerateEmbeddingsResponse> {
+  onPhaseChange?.("extracting");
   await extractDocumentApi(documentId);
+  onPhaseChange?.("embedding");
   return generateEmbeddingsApi(documentId);
 }
 

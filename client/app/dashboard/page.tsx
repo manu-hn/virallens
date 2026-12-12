@@ -15,7 +15,12 @@ import {
   getDocumentsApi,
   processDocumentEmbeddings,
 } from "@/lib/api/documents";
-import type { DocumentItem } from "@/types/api";
+import type { DocumentItem, LocalProcessingPhase } from "@/types/api";
+
+interface QueuedDocumentTask {
+  documentId: string;
+  filename?: string;
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -28,8 +33,8 @@ export default function DashboardPage() {
     null
   );
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
-  const [processingDocumentIds, setProcessingDocumentIds] = useState<
-    Record<string, boolean>
+  const [processingPhases, setProcessingPhases] = useState<
+    Record<string, LocalProcessingPhase>
   >({});
   const [previewingDocumentIds, setPreviewingDocumentIds] = useState<
     Record<string, boolean>
@@ -42,8 +47,23 @@ export default function DashboardPage() {
   );
   const [showMobileDocuments, setShowMobileDocuments] = useState<boolean>(true);
 
-  const inFlightEmbeddingIdsRef = useRef<Set<string>>(new Set());
+  const documentsRef = useRef<DocumentItem[]>([]);
+  const processingQueueRef = useRef<QueuedDocumentTask[]>([]);
+  const inFlightOrQueuedIdsRef = useRef<Set<string>>(new Set());
+  const isQueueWorkerRunningRef = useRef<boolean>(false);
+  const isUnmountedRef = useRef<boolean>(false);
   const hasAutoSelectedInitialRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+
+  useEffect(() => {
+    isUnmountedRef.current = false;
+    return () => {
+      isUnmountedRef.current = true;
+    };
+  }, []);
 
   const refreshDocuments = useCallback(async (): Promise<DocumentItem[]> => {
     setDocumentsLoadError(null);
@@ -123,35 +143,161 @@ export default function DashboardPage() {
     }
   }, [refreshDocuments]);
 
-  const handleUploadComplete = useCallback(
-    async (_documentId: string, filename: string) => {
-      setShowMobileDocuments(true);
-      try {
-        await refreshDocuments();
-        showToast({
-          variant: "success",
-          title: "PDF Uploaded",
-          message: `"${filename}" uploaded. Click "Generate Embeddings" to prepare it for chat.`,
+  const runProcessingQueue = useCallback(async () => {
+    if (isQueueWorkerRunningRef.current) {
+      return;
+    }
+    isQueueWorkerRunningRef.current = true;
+
+    try {
+      while (processingQueueRef.current.length > 0 && !isUnmountedRef.current) {
+        const nextTask = processingQueueRef.current.shift();
+        if (!nextTask) continue;
+
+        const { documentId, filename } = nextTask;
+        const docLabel =
+          filename ??
+          documentsRef.current.find((doc) => doc.id === documentId)?.filename ??
+          "Document";
+
+        setProcessingPhases((prev) => ({
+          ...prev,
+          [documentId]: "extracting",
+        }));
+        setDocumentErrors((prev) => {
+          const next = { ...prev };
+          delete next[documentId];
+          return next;
         });
-      } catch (error) {
-        const message =
-          error instanceof ApiClientError
-            ? error.message
-            : "Uploaded, but failed to refresh document list.";
-        showToast({
-          variant: "error",
-          title: "Refresh Failed",
-          message,
-        });
+
+        try {
+          await processDocumentEmbeddings(documentId, (phase) => {
+            if (!isUnmountedRef.current) {
+              setProcessingPhases((prev) => ({ ...prev, [documentId]: phase }));
+            }
+          });
+
+          if (isUnmountedRef.current) break;
+
+          const updatedDocs = await refreshDocuments();
+          const refreshedTarget = updatedDocs.find(
+            (doc) => doc.id === documentId
+          );
+
+          if (refreshedTarget?.status === "completed") {
+            setSelectedDocumentIds((prev) =>
+              prev.includes(documentId) ? prev : [...prev, documentId]
+            );
+            showToast({
+              variant: "success",
+              title: "Document Ready for Chat",
+              message: `"${docLabel}" is indexed and ready for chat.`,
+            });
+          } else {
+            const fallbackError =
+              "Processing finished, but the document was not marked completed.";
+            setDocumentErrors((prev) => ({
+              ...prev,
+              [documentId]: fallbackError,
+            }));
+            showToast({
+              variant: "error",
+              title: "Processing Incomplete",
+              message: fallbackError,
+            });
+          }
+        } catch (error) {
+          if (isUnmountedRef.current) break;
+
+          const message =
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to process document. Please retry.";
+
+          setDocumentErrors((prev) => ({ ...prev, [documentId]: message }));
+          showToast({
+            variant: "error",
+            title: "Document Processing Failed",
+            message: `"${docLabel}": ${message}`,
+          });
+
+          try {
+            await refreshDocuments();
+          } catch {
+            setDocuments((prev) =>
+              prev.map((doc) =>
+                doc.id === documentId ? { ...doc, status: "failed" } : doc
+              )
+            );
+          }
+        } finally {
+          inFlightOrQueuedIdsRef.current.delete(documentId);
+          if (!isUnmountedRef.current) {
+            setProcessingPhases((prev) => {
+              const next = { ...prev };
+              delete next[documentId];
+              return next;
+            });
+          }
+        }
       }
+    } finally {
+      isQueueWorkerRunningRef.current = false;
+    }
+  }, [refreshDocuments, showToast]);
+
+  const enqueueDocumentProcessing = useCallback(
+    (documentId: string, filename?: string) => {
+      if (
+        !documentId.trim() ||
+        inFlightOrQueuedIdsRef.current.has(documentId)
+      ) {
+        return;
+      }
+
+      inFlightOrQueuedIdsRef.current.add(documentId);
+      processingQueueRef.current.push({ documentId, filename });
+      setProcessingPhases((prev) => ({ ...prev, [documentId]: "queued" }));
+      void runProcessingQueue();
     },
-    [refreshDocuments, showToast]
+    [runProcessingQueue]
+  );
+
+  const handleUploadComplete = useCallback(
+    (documentId: string, filename: string) => {
+      if (!documentId.trim()) {
+        return;
+      }
+
+      setShowMobileDocuments(true);
+      enqueueDocumentProcessing(documentId, filename);
+      void refreshDocuments().catch(() => {
+        // Processing is queued; list will refresh again on completion or error.
+      });
+    },
+    [enqueueDocumentProcessing, refreshDocuments]
+  );
+
+  const handleRetryProcessing = useCallback(
+    (documentId: string) => {
+      const targetDoc = documents.find((doc) => doc.id === documentId);
+      if (!targetDoc || targetDoc.status !== "failed") {
+        return;
+      }
+
+      enqueueDocumentProcessing(documentId, targetDoc.filename);
+    },
+    [documents, enqueueDocumentProcessing]
   );
 
   const handleToggleSelect = useCallback(
     (documentId: string) => {
       const targetDoc = documents.find((doc) => doc.id === documentId);
-      if (!targetDoc || targetDoc.status !== "completed") {
+      if (
+        !targetDoc ||
+        targetDoc.status !== "completed" ||
+        processingPhases[documentId]
+      ) {
         return;
       }
 
@@ -161,89 +307,7 @@ export default function DashboardPage() {
           : [...prev, documentId]
       );
     },
-    [documents]
-  );
-
-  const handleGenerateEmbeddings = useCallback(
-    async (documentId: string) => {
-      if (inFlightEmbeddingIdsRef.current.has(documentId)) {
-        return;
-      }
-
-      const targetDoc = documents.find((doc) => doc.id === documentId);
-      const docLabel = targetDoc?.filename ?? "Document";
-
-      inFlightEmbeddingIdsRef.current.add(documentId);
-      setProcessingDocumentIds((prev) => ({ ...prev, [documentId]: true }));
-      setDocumentErrors((prev) => {
-        const next = { ...prev };
-        delete next[documentId];
-        return next;
-      });
-
-      try {
-        await processDocumentEmbeddings(documentId);
-
-        const updatedDocs = await refreshDocuments();
-        const refreshedTarget = updatedDocs.find(
-          (doc) => doc.id === documentId
-        );
-
-        if (refreshedTarget?.status === "completed") {
-          setSelectedDocumentIds((prev) =>
-            prev.includes(documentId) ? prev : [...prev, documentId]
-          );
-          showToast({
-            variant: "success",
-            title: "Embeddings Generated",
-            message: `"${docLabel}" is completed and ready for chat.`,
-          });
-        } else {
-          const fallbackError =
-            "Embedding generation finished, but document is not marked completed.";
-          setDocumentErrors((prev) => ({
-            ...prev,
-            [documentId]: fallbackError,
-          }));
-          showToast({
-            variant: "error",
-            title: "Processing Incomplete",
-            message: fallbackError,
-          });
-        }
-      } catch (error) {
-        const message =
-          error instanceof ApiClientError
-            ? error.message
-            : "Failed to generate embeddings. Please try again.";
-
-        setDocumentErrors((prev) => ({ ...prev, [documentId]: message }));
-        showToast({
-          variant: "error",
-          title: "Embedding Generation Failed",
-          message,
-        });
-
-        try {
-          await refreshDocuments();
-        } catch {
-          // Preserve a retryable failed status in UI if refresh also fails.
-          setDocuments((prev) =>
-            prev.map((doc) =>
-              doc.id === documentId ? { ...doc, status: "failed" } : doc
-            )
-          );
-        }
-      } finally {
-        inFlightEmbeddingIdsRef.current.delete(documentId);
-        setProcessingDocumentIds((prev) => {
-          const next = { ...prev };
-          delete next[documentId];
-          return next;
-        });
-      }
-    },
-    [documents, refreshDocuments, showToast]
+    [documents, processingPhases]
   );
 
   const handlePreviewDocument = useCallback(
@@ -281,7 +345,7 @@ export default function DashboardPage() {
     async (documentId: string) => {
       if (
         deletingDocumentIds[documentId] ||
-        inFlightEmbeddingIdsRef.current.has(documentId)
+        processingPhases[documentId]
       ) {
         return;
       }
@@ -322,21 +386,41 @@ export default function DashboardPage() {
         });
       }
     },
-    [deletingDocumentIds, documents, refreshDocuments, showToast]
+    [
+      deletingDocumentIds,
+      documents,
+      processingPhases,
+      refreshDocuments,
+      showToast,
+    ]
   );
 
   const selectedDocuments = useMemo(
     () =>
       documents.filter(
         (doc) =>
-          doc.status === "completed" && selectedDocumentIds.includes(doc.id)
+          doc.status === "completed" &&
+          !processingPhases[doc.id] &&
+          selectedDocumentIds.includes(doc.id)
       ),
-    [documents, selectedDocumentIds]
+    [documents, processingPhases, selectedDocumentIds]
   );
 
   const completedCount = useMemo(
-    () => documents.filter((doc) => doc.status === "completed").length,
-    [documents]
+    () =>
+      documents.filter(
+        (doc) => doc.status === "completed" && !processingPhases[doc.id]
+      ).length,
+    [documents, processingPhases]
+  );
+
+  const hasProcessingDocuments = useMemo(
+    () =>
+      Object.keys(processingPhases).length > 0 ||
+      documents.some(
+        (doc) => doc.status === "processing" || doc.status === "uploaded"
+      ),
+    [documents, processingPhases]
   );
 
   if (isAuthLoading || !isAuthenticated || !user) {
@@ -426,11 +510,11 @@ export default function DashboardPage() {
               onRetryLoad={() => void handleRetryLoad()}
               selectedDocumentIds={selectedDocumentIds}
               onToggleSelect={handleToggleSelect}
-              processingDocumentIds={processingDocumentIds}
+              processingPhases={processingPhases}
               previewingDocumentIds={previewingDocumentIds}
               deletingDocumentIds={deletingDocumentIds}
               documentErrors={documentErrors}
-              onGenerateEmbeddings={(id) => void handleGenerateEmbeddings(id)}
+              onRetryProcessing={handleRetryProcessing}
               onPreviewDocument={(id) => void handlePreviewDocument(id)}
               onDeleteDocument={(id) => void handleDeleteDocument(id)}
             />
@@ -441,6 +525,7 @@ export default function DashboardPage() {
           <ChatPanel
             selectedDocuments={selectedDocuments}
             completedCount={completedCount}
+            hasProcessingDocuments={hasProcessingDocuments}
           />
         </div>
       </main>

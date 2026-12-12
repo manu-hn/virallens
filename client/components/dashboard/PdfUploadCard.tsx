@@ -5,7 +5,7 @@ import { ApiClientError } from "@/lib/api-client";
 import { uploadPdfApi, validatePdfFile } from "@/lib/api/documents";
 
 interface PdfUploadCardProps {
-  onUploadComplete: (documentId: string, filename: string) => Promise<void> | void;
+  onUploadComplete: (documentId: string, filename: string) => void;
 }
 
 export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
@@ -13,40 +13,94 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [activeUploadLabel, setActiveUploadLabel] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  async function processFile(file: File) {
+  async function processFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const validationError = validatePdfFile(file);
-    if (validationError) {
-      setErrorMessage(validationError);
+    const validFiles: File[] = [];
+    const validationErrors: string[] = [];
+
+    for (const file of files) {
+      const validationError = validatePdfFile(file);
+      if (validationError) {
+        validationErrors.push(`${file.name}: ${validationError}`);
+      } else {
+        validFiles.push(file);
+      }
+    }
+
+    if (validationErrors.length > 0 && validFiles.length === 0) {
+      setErrorMessage(validationErrors.join(" "));
+      if (inputRef.current) inputRef.current.value = "";
       return;
     }
 
     setIsUploading(true);
-    setUploadProgress(0);
+    let uploadedCount = 0;
+    const uploadFailures: string[] = [...validationErrors];
+    let lastUploadedName = "";
 
     try {
-      const uploadResult = await uploadPdfApi(file, (percent) => {
-        setUploadProgress(percent);
-      });
+      for (let index = 0; index < validFiles.length; index += 1) {
+        const file = validFiles[index];
+        setUploadProgress(0);
+        setActiveUploadLabel(
+          validFiles.length > 1
+            ? `Uploading ${file.name} (${index + 1}/${validFiles.length})...`
+            : `Uploading ${file.name}...`
+        );
 
-      await onUploadComplete(uploadResult.documentId, file.name);
-      setSuccessMessage(
-        `"${file.name}" uploaded. Click "Generate Embeddings" to prepare it for chat.`
-      );
-    } catch (error) {
-      const message =
-        error instanceof ApiClientError
-          ? error.message
-          : "Failed to upload PDF.";
-      setErrorMessage(message);
+        try {
+          const uploadResult = await uploadPdfApi(file, (percent) => {
+            setUploadProgress(percent);
+          });
+
+          if (
+            !uploadResult ||
+            typeof uploadResult.documentId !== "string" ||
+            !uploadResult.documentId.trim()
+          ) {
+            throw new ApiClientError(
+              "Upload completed without a valid document ID.",
+              500,
+              { code: "INVALID_UPLOAD_RESPONSE" }
+            );
+          }
+
+          uploadedCount += 1;
+          lastUploadedName = file.name;
+          onUploadComplete(uploadResult.documentId, file.name);
+        } catch (error) {
+          const message =
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to upload PDF.";
+          uploadFailures.push(`${file.name}: ${message}`);
+        }
+      }
+
+      if (uploadFailures.length > 0) {
+        setErrorMessage(uploadFailures.join(" "));
+      }
+
+      if (uploadedCount > 0) {
+        setSuccessMessage(
+          uploadedCount === 1
+            ? `"${lastUploadedName}" uploaded. Automatic extraction and embedding generation have started.`
+            : `${uploadedCount} PDFs uploaded. Automatic processing has started.`
+        );
+      }
     } finally {
       setIsUploading(false);
       setUploadProgress(0);
+      setActiveUploadLabel("");
       if (inputRef.current) {
         inputRef.current.value = "";
       }
@@ -54,9 +108,8 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
   }
 
   function handleFileInputChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (file) {
-      void processFile(file);
+    if (event.target.files && event.target.files.length > 0) {
+      void processFiles(event.target.files);
     }
   }
 
@@ -65,9 +118,8 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
     setIsDragging(false);
     if (isUploading) return;
 
-    const file = event.dataTransfer.files?.[0];
-    if (file) {
-      void processFile(file);
+    if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      void processFiles(event.dataTransfer.files);
     }
   }
 
@@ -97,6 +149,7 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
           ref={inputRef}
           id="pdf-file-upload"
           type="file"
+          multiple
           accept="application/pdf,.pdf"
           onChange={handleFileInputChange}
           disabled={isUploading}
@@ -121,9 +174,9 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
 
           <div className="min-w-0">
             <p className="text-xs font-medium text-slate-700 lg:mt-2.5">
-              <span className="lg:hidden">Select a PDF to upload</span>
+              <span className="lg:hidden">Select PDFs to upload</span>
               <span className="hidden lg:inline">
-                Drag and drop a PDF here, or{" "}
+                Drag and drop PDFs here, or{" "}
                 <label
                   htmlFor="pdf-file-upload"
                   className="cursor-pointer font-semibold text-indigo-600 hover:text-indigo-700 hover:underline"
@@ -133,9 +186,12 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
               </span>
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 lg:mt-1">
-              <span className="lg:hidden">PDF files up to 10 MiB.</span>
+              <span className="lg:hidden">
+                Extracts text &amp; indexes automatically.
+              </span>
               <span className="hidden lg:inline">
-                Upload your PDF, then generate embeddings when ready to chat.
+                Extraction and embedding indexing start automatically after
+                upload.
               </span>
             </p>
           </div>
@@ -152,7 +208,9 @@ export function PdfUploadCard({ onUploadComplete }: PdfUploadCardProps) {
       {isUploading && (
         <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
           <div className="flex items-center justify-between gap-2 text-xs font-medium text-indigo-900">
-            <span className="min-w-0 break-words">Uploading PDF...</span>
+            <span className="min-w-0 break-words">
+              {activeUploadLabel || "Uploading PDF..."}
+            </span>
             <span className="shrink-0 font-mono">{uploadProgress}%</span>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
