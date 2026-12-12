@@ -63,7 +63,7 @@ export function clearAuthCookie(res: Response): void {
     res.clearCookie(AUTH_COOKIE_NAME, {
         httpOnly: true,
         secure: NODE_ENV === "production",
-        sameSite: "lax",
+        sameSite: "none",
         path: "/",
     });
 }

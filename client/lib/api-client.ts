@@ -116,7 +116,8 @@ export async function apiRequest<T>(
     requestBody = JSON.stringify(body);
   }
 
-  const url = `${getApiBaseUrl()}${path}`;
+  // const url = `${getApiBaseUrl()}${path}`;
+  const url = `/api/backend${path}`;
 
   let response: Response;
   try {

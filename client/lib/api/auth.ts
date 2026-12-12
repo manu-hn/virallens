@@ -23,31 +23,46 @@ export async function signupApi(payload: SignupRequest): Promise<PublicUser> {
   return response.data.user;
 }
 
-export async function loginApi(payload: LoginRequest): Promise<PublicUser> {
-  const response = await apiRequest<ApiSuccessResponse<LoginResponseData>>(
-    API_ENDPOINTS.auth.login,
-    {
-      method: "POST",
-      body: payload,
-      skipUnauthorizedHandler: true,
-    }
-  );
 
-  // Do not store response.data.token in Web Storage; the backend sets an HttpOnly cookie.
-  return response.data.user;
+
+export async function loginApi(payload: LoginRequest): Promise<PublicUser> {
+  const response = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(result?.message ?? "Login failed");
+  }
+
+  return result.data.user as PublicUser;
 }
 
 export async function getMeApi(options?: {
   skipUnauthorizedHandler?: boolean;
 }): Promise<PublicUser> {
-  const response = await apiRequest<ApiSuccessResponse<MeResponseData>>(
-    API_ENDPOINTS.auth.me,
-    {
-      method: "GET",
-      cache: "no-store",
-      skipUnauthorizedHandler: options?.skipUnauthorizedHandler ?? false,
-    }
-  );
+  const response = await fetch("/api/auth/me", {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
 
-  return response.data.user;
+  const result = await response.json();
+
+  if (!response.ok) {
+    if (response.status === 401 && !options?.skipUnauthorizedHandler) {
+      const { notifyUnauthorized } = await import("@/lib/api-client");
+      notifyUnauthorized();
+    }
+
+    throw new Error(result?.message ?? "Unable to retrieve session");
+  }
+
+  return result.data.user as PublicUser;
 }
+
