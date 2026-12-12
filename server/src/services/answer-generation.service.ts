@@ -103,7 +103,11 @@ CITATIONS:
 - Every factual claim must be supported by document context.
 - Cite only supplied source IDs.
 - Never invent document IDs, chunk IDs, headings, or page numbers.
-- Include relevant text copied exactly from the supporting chunk.
+- For relevantText, copy one short, continuous passage verbatim
+  from the corresponding source chunk.
+- Preserve the exact wording, punctuation, and whitespace.
+- Do not paraphrase, summarize, or reconstruct the passage.
+- Keep relevantText between 20 and 300 characters.
 - Use null when documentHeading is unavailable.
 - Never cite unrelated chunks.
 
@@ -206,6 +210,7 @@ function isValidGeminiResponse(
 
     return (
         typeof value.answer === "string" &&
+value.answer.trim().length > 0 &&
         Array.isArray(value.citations) &&
         typeof value.insufficientContext === "boolean" &&
         value.citations.every(isValidGeminiCitation)
@@ -253,6 +258,8 @@ function validateCitations(
             );
         }
 
+
+  
         // Ensure cited text actually exists in the source chunk.
         if (
             !citation.relevantText.trim() ||
