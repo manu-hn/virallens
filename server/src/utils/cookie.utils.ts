@@ -43,7 +43,7 @@ function getAuthCookieOptions(): CookieOptions {
     return {
         httpOnly: true,
         secure: NODE_ENV === "production",
-        sameSite: "lax",
+        sameSite: "none",
         path: "/",
         maxAge: parseDurationToMs(JWT_EXPIRES_IN),
     };
